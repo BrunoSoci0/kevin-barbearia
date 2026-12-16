@@ -1,33 +1,47 @@
 const status=document.querySelector('#authstatus'), login=document.querySelector('#google'), logout=document.querySelector('#logout'), area=document.querySelector('#authorized'), greeting=document.querySelector('#greeting');
 const moderator=document.body.dataset.portal==='moderador';
-const redirectTo='https://brunosoci0.github.io/kevin-barbearia/'+(moderator?'moderador.html':'conta.html');
-const callback=new URL(location.href);
-const hashParams=new URLSearchParams(callback.hash.slice(1));
-const oauthError=callback.searchParams.has('error')||hashParams.has('error');
-const oauthCode=callback.searchParams.get('code');
-try {
+const googleClientId='239106415748-v52tk09bmbmhn5a24rgt0epicm0f8sso.apps.googleusercontent.com';
+const slot=document.createElement('div');slot.id='google-official-button';slot.hidden=true;login.replaceWith(slot);
+const retry=document.createElement('button');retry.className='outline';retry.textContent='Tentar novamente';retry.hidden=true;retry.onclick=()=>location.reload();slot.after(retry);
+const callback=new URL(location.href), hash=new URLSearchParams(callback.hash.slice(1));
+const oauthError=callback.searchParams.has('error')||hash.has('error'), oauthCode=callback.searchParams.get('code');
+let googleReady=false,busy=false,client;
+function fail(message){status.textContent=message;slot.hidden=true;retry.hidden=false;busy=false;}
+function loadGoogle(){return new Promise((resolve,reject)=>{if(window.google?.accounts?.id){resolve();return;}const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=()=>window.google?.accounts?.id?resolve():reject(Error('GIS'));script.onerror=()=>reject(Error('GIS'));document.head.appendChild(script);});}
+async function showSession(redirectHome=false){
+ area.hidden=true;logout.hidden=true;
+ const {data,error}=await client.auth.getUser();
+ if(error||!data.user)return false;
+ slot.hidden=true;retry.hidden=true;logout.hidden=false;
+ if(moderator){const {data:row,error:roleError}=await client.from('kevin_moderators').select('user_id').eq('user_id',data.user.id).maybeSingle();if(roleError||!row){status.textContent='Conta autenticada, mas sem autorização administrativa. Solicite autorização ao proprietário.';return true;}}
+ if(redirectHome&&!moderator){location.replace('https://brunosoci0.github.io/kevin-barbearia/');return true;}
+ greeting.textContent=moderator?'Moderador autorizado':'Conta Google conectada';status.textContent='Identidade verificada.';area.hidden=false;return true;
+}
+async function prepareGoogle(){
+ slot.hidden=false;retry.hidden=true;status.textContent='Escolha sua conta Google para entrar com segurança.';
+ if(googleReady)return;
+ const nonce=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(nonce));
+ const hashedNonce=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+ await loadGoogle();
+ window.google.accounts.id.initialize({client_id:googleClientId,nonce:hashedNonce,ux_mode:'popup',auto_select:false,use_fedcm_for_button:true,callback:async response=>{
+  if(busy)return;busy=true;slot.hidden=true;status.textContent='Validando sua identidade no Supabase…';
+  try{
+   if(!response?.credential)throw Error('missing_token');
+   const {error}=await client.auth.signInWithIdToken({provider:'google',token:response.credential,nonce});
+   if(error)throw error;
+   if(!await showSession(true))throw Error('session_missing');
+  }catch(e){const code=typeof e?.code==='string'&&/^[a-z0-9_]{1,60}$/.test(e.code)?' ('+e.code+')':'';fail('Não foi possível validar a identidade Google'+code+'. Tente novamente.');}finally{busy=false;}
+ }});
+ window.google.accounts.id.renderButton(slot,{type:'standard',theme:'outline',size:'large',text:'continue_with',shape:'rectangular',locale:'pt-BR',width:Math.max(200,Math.min(320,Math.floor(slot.clientWidth||280)))});
+ googleReady=true;
+}
+try{
  const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
- const url='https://zhizdrfutgmlofaamgoy.supabase.co', key='sb_publishable_xa4CALYj8eoJOA4L7Q-JtA_uTAHFBQl';
- const client=createClient(url,key,{auth:{flowType:'pkce',detectSessionInUrl:false,persistSession:true,autoRefreshToken:true}});
+ client=createClient('https://zhizdrfutgmlofaamgoy.supabase.co','sb_publishable_xa4CALYj8eoJOA4L7Q-JtA_uTAHFBQl',{auth:{flowType:'pkce',detectSessionInUrl:false,persistSession:true,autoRefreshToken:true}});
  let returned=false;
- let callbackFailed=oauthError;
- if(oauthCode&&!oauthError){const {error}=await client.auth.exchangeCodeForSession(oauthCode);callbackFailed=!!error;returned=!error;}
- if(oauthCode||oauthError){history.replaceState(null,'',location.pathname);}
- const refresh=async()=>{
-  area.hidden=true; logout.hidden=true; login.hidden=false;
-  if(callbackFailed){status.textContent='Não foi possível concluir o acesso Google. Confira as credenciais e o endereço de retorno no Supabase e tente novamente.';login.disabled=false;return;}
-  const {data,error}=await client.auth.getUser();
-  if(error||!data.user){status.textContent='Entre com sua conta Google. O provedor precisa estar ativado no Supabase.';login.disabled=false;return;}
-  logout.hidden=false;login.hidden=true;
-  if(moderator){
-   const {data:row,error:roleError}=await client.from('kevin_moderators').select('user_id').eq('user_id',data.user.id).maybeSingle();
-   if(roleError||!row){status.textContent='Acesso administrativo não autorizado. Solicite autorização ao proprietário.';return;}
-  }
-  if(returned&&!moderator){returned=false;location.replace('https://brunosoci0.github.io/kevin-barbearia/');return;}
-  greeting.textContent=moderator?'Moderador autorizado':'Conta Google conectada';
-  status.textContent='Identidade verificada.';area.hidden=false;
- };
- login.onclick=async()=>{callbackFailed=false;login.disabled=true;status.textContent='Conectando ao Google…';try{const settings=await fetch(url+'/auth/v1/settings',{headers:{apikey:key},cache:'no-store'});if(!settings.ok)throw Error('settings');const config=await settings.json();if(config.external?.google!==true){status.textContent='Login Google ainda não ativado pelo responsável. Nenhuma conta ou senha foi solicitada.';login.disabled=false;return;}const {error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo,scopes:'openid email profile'}});if(error)throw error;}catch(e){status.textContent='Não foi possível iniciar o login. Verifique se o Google está habilitado no Supabase.';login.disabled=false;}};
- logout.onclick=async()=>{area.hidden=true;const {error}=await client.auth.signOut();if(error){status.textContent='Não foi possível encerrar a sessão.';return;}await refresh();};
- await refresh();
-}catch(e){status.textContent='Serviço de autenticação indisponível. Tente novamente ou contate o responsável.';}
+ if(oauthCode&&!oauthError){const {error}=await client.auth.exchangeCodeForSession(oauthCode);returned=!error;}
+ if(oauthCode||oauthError)history.replaceState(null,'',location.pathname);
+ logout.onclick=async()=>{area.hidden=true;logout.disabled=true;try{const {error}=await client.auth.signOut();if(error)throw error;window.google?.accounts?.id?.disableAutoSelect();location.reload();}catch(e){logout.disabled=false;status.textContent='Não foi possível encerrar a sessão. Tente novamente.';}};
+ if(!await showSession(returned))await prepareGoogle();
+}catch(e){fail('Não foi possível carregar o login seguro. Abra o site no Chrome e tente novamente.');}
