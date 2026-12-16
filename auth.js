@@ -11,7 +11,7 @@ function loadGoogle(){return new Promise((resolve,reject)=>{if(window.google?.ac
 async function showSession(redirectHome=false){
  area.hidden=true;logout.hidden=true;
  const {data,error}=await client.auth.getUser();
- if(error||!data.user)return false;
+ if(error||!data.user||data.user.is_anonymous)return false;
  slot.hidden=true;retry.hidden=true;logout.hidden=false;
  if(moderator){const {data:row,error:roleError}=await client.from('kevin_moderators').select('user_id').eq('user_id',data.user.id).maybeSingle();if(roleError||!row){status.textContent='Conta autenticada, mas sem autorização administrativa. Solicite autorização ao proprietário.';return true;}}
  if(redirectHome&&!moderator){location.replace('https://brunosoci0.github.io/kevin-barbearia/');return true;}
@@ -38,10 +38,10 @@ async function prepareGoogle(){
 }
 try{
  const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
- client=createClient('https://zhizdrfutgmlofaamgoy.supabase.co','sb_publishable_xa4CALYj8eoJOA4L7Q-JtA_uTAHFBQl',{auth:{flowType:'pkce',detectSessionInUrl:false,persistSession:true,autoRefreshToken:true}});
+ client=createClient('https://zhizdrfutgmlofaamgoy.supabase.co','sb_publishable_xa4CALYj8eoJOA4L7Q-JtA_uTAHFBQl',{auth:{...(moderator?{storageKey:'kevin-admin-session-v1'}:{}),flowType:'pkce',detectSessionInUrl:false,persistSession:true,autoRefreshToken:true}});
  let returned=false;
  if(oauthCode&&!oauthError){const {error}=await client.auth.exchangeCodeForSession(oauthCode);returned=!error;}
  if(oauthCode||oauthError)history.replaceState(null,'',location.pathname);
- logout.onclick=async()=>{area.hidden=true;logout.disabled=true;try{const {error}=await client.auth.signOut();if(error)throw error;window.google?.accounts?.id?.disableAutoSelect();location.reload();}catch(e){logout.disabled=false;status.textContent='Não foi possível encerrar a sessão. Tente novamente.';}};
+ logout.onclick=async()=>{area.hidden=true;logout.disabled=true;try{const {error}=await client.auth.signOut({scope:'local'});if(error)throw error;window.google?.accounts?.id?.disableAutoSelect();location.reload();}catch(e){logout.disabled=false;status.textContent='Não foi possível encerrar a sessão. Tente novamente.';}};
  if(!await showSession(returned))await prepareGoogle();
 }catch(e){fail('Não foi possível carregar o login seguro. Abra o site no Chrome e tente novamente.');}
