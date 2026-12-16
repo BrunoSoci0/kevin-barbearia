@@ -5,7 +5,7 @@ const datefmt=x=>new Date(x).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo
 const labels={unpaid:'A pagar no local',creating:'Criando cobrança',pending:'Aguardando pagamento',confirmed:'Confirmado — aguardando recebimento',received:'Recebido (teste)',refunded:'Estornado',review:'Em revisão'};
 const methods={PIX:'Pix',CREDIT_CARD:'Cartão online',LOCAL:'Presencial',cash:'Dinheiro',card:'Cartão',pix:'Pix presencial'};
 const reservation={reserved:'Reservado (teste)',cancelled:'Cancelado',completed:'Concluído (teste)'};
-let client,orders=[],services=[],current=null,requestId=crypto.randomUUID(),working=false,ready=false;
+let client,userId,orders=[],services=[],current=null,requestId=crypto.randomUUID(),working=false,ready=false;
 const message=t=>{$('pay-status').textContent=t;};
 function item(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function button(text,handler){const e=item('button',text,'outline');e.type='button';e.onclick=async()=>{e.disabled=true;try{await handler()}catch(err){message(err.message||'Não foi possível concluir.');}finally{e.disabled=false;}};return e;}
@@ -19,9 +19,7 @@ function showDenied(text){ready=false;orders=[];$('pay-content').hidden=true;$('
 async function loadOrders(){
  if(!ready)return;
  if(isAdmin&&!await adminCheck()){showDenied('Acesso administrativo não autorizado.');return;}
- const {data,error}=await client.from('kevin_pay_orders').select('id,client_email,service_name,amount_cents,starts_at,method,payment_status,reservation_status,received_at,local_method,created_at').order('created_at',{ascending:false}).limit(500);
- if(error)throw Error('Não foi possível consultar os registros.');
- orders=data||[];renderOrders();
+ const rows=[]; for(let offset=0;;offset+=500){let q=client.from('kevin_pay_orders').select('id,client_email,service_name,amount_cents,starts_at,method,payment_status,reservation_status,received_at,local_method,created_at').order('created_at',{ascending:false}).order('id',{ascending:false});if(!isAdmin)q=q.eq('user_id',userId);const {data,error}=await q.range(offset,offset+499);if(error)throw Error('Não foi possível consultar os registros.');rows.push(...(data||[]));if((data||[]).length<500)break;} orders=rows;renderOrders();
 }
 function renderOrders(){
  const container=$('pay-orders');container.replaceChildren();
@@ -51,6 +49,7 @@ async function updateSlots(){const seq=++slotVersion,s=services.find(x=>x.id===$
 async function setupCustomer(){
  const {data,error}=await client.from('kevin_pay_services').select('id,name,price_cents,duration_minutes').order('name');if(error)throw Error('Catálogo indisponível.');services=data||[];
  for(const s of services){const opt=item('option',s.name+' · '+money(s.price_cents));opt.value=s.id;$('pay-service').append(opt);}
+ const selected=new URLSearchParams(location.search).get('servico');if(services.some(s=>s.id===selected))$('pay-service').value=selected;
  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());$('pay-date').min=day;$('pay-date').value=day;
  const cfg=await api({action:'config'});for(const opt of $('pay-method').options)if(opt.value!=='LOCAL')opt.disabled=!cfg.online_available;
  $('provider-status').textContent=cfg.online_available?'Asaas Sandbox configurado. Nenhum pagamento real.':'Pix e cartão online aguardam credenciais Asaas Sandbox. O agendamento presencial de teste está disponível.';
@@ -67,7 +66,7 @@ try{
  const {data,error}=await client.auth.getUser();
  if(error||!data.user||data.user.is_anonymous){showDenied('Entre com Google para acessar.');}
  else if(isAdmin&&!await adminCheck()){showDenied('Acesso administrativo não autorizado.');}
- else{ready=true;$('pay-content').hidden=false;message('Conta verificada. Ambiente de teste online.');
+ else{userId=data.user.id;ready=true;$('pay-content').hidden=false;message('Conta verificada. Ambiente de teste online.');
  $('reload-orders').onclick=async()=>{try{await loadOrders();message('Lista atualizada.');}catch(e){message(e.message);}};
  if(isAdmin){$('export-orders').onclick=()=>{const cell=v=>'"'+String(v??'').replace(/^[=+@\-\t\r]/,"'$&").replace(/"/g,'""')+'"';const rows=[['ID','Cliente','Serviço','Valor BRL','Agendamento','Forma','Status','Recebido em'],...orders.map(o=>[o.id,o.client_email,o.service_name,(o.amount_cents/100).toFixed(2),o.starts_at,o.method,o.payment_status,o.received_at])];const blob=new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\n')],{type:'text/csv;charset=utf-8'});const href=URL.createObjectURL(blob);const a=item('a');a.href=href;a.download='kevin-pay-extrato-teste.csv';a.click();setTimeout(()=>URL.revokeObjectURL(href),1000);};}
  else await setupCustomer();
