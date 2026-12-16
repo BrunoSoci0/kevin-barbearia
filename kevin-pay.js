@@ -28,8 +28,11 @@ function renderOrders(){
   $('pay-stats').replaceChildren(...sums.map(([l,v])=>{const d=item('div');d.append(item('small',l),item('strong',money(v)));return d;}));
  }
  const priority=o=>['received','confirmed'].includes(o.payment_status)?0:1;
- const list=isAdmin?[...orders].sort((a,b)=>priority(a)-priority(b)||Date.parse(a.starts_at)-Date.parse(b.starts_at)):orders;
- if(!list.length){container.append(item('p','Nenhum registro de teste ainda.','muted'));return;}
+ if(isAdmin&&$('admin-clients'))renderAdminViews();
+ const term=($('admin-search')?.value||'').trim().toLowerCase(), day=$('admin-date')?.value||'', state=$('admin-status')?.value||'';
+ const localDay=x=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(x));
+ const list=isAdmin?[...orders].filter(o=>(!term||(o.client_email+' '+o.service_name).toLowerCase().includes(term))&&(!day||localDay(o.starts_at)===day)&&(!state||o.payment_status===state)).sort((a,b)=>priority(a)-priority(b)||Date.parse(a.starts_at)-Date.parse(b.starts_at)):orders;
+ if(!list.length){container.append(item('p','Nenhum registro de teste encontrado.','muted'));return;}
  for(const o of list){const d=item('article',undefined,'pay-item');d.append(item('h3',o.service_name+' · '+money(o.amount_cents)),item('p',datefmt(o.starts_at)+' · '+reservation[o.reservation_status]),item('p',(methods[o.method]||o.method)+' · '+(labels[o.payment_status]||o.payment_status)+(o.local_method?' / '+methods[o.local_method]:'')));
  if(isAdmin)d.append(item('p',o.client_email),item('p','ID: '+o.id,'muted'));
  if(o.received_at)d.append(item('p','Recebimento registrado: '+datefmt(o.received_at),'muted'));
@@ -39,6 +42,36 @@ function renderOrders(){
  container.append(d);
  }
 }
+function renderAdminViews(){
+ const people=new Map();
+ for(const o of orders){const p=people.get(o.client_email)||{count:0,received:0};p.count++;if(o.payment_status==='received')p.received+=o.amount_cents;people.set(o.client_email,p);}
+ const list=$('admin-clients');list.replaceChildren();for(const [email,p] of [...people].sort((a,b)=>a[0].localeCompare(b[0]))){const d=item('article',undefined,'pay-item');d.append(item('h3',email),item('p',p.count+' agendamento(s) · Recebido (teste): '+money(p.received)));list.append(d);}if(!people.size)list.append(item('p','Nenhum cliente com agendamento ainda.','muted'));
+ const ledger=$('admin-ledger');ledger.replaceChildren();for(const o of orders){const d=item('article',undefined,'pay-item');d.append(item('h3',money(o.amount_cents)+' · '+(labels[o.payment_status]||o.payment_status)),item('p',o.client_email+' · '+o.service_name),item('p',(methods[o.method]||o.method)+(o.local_method?' / '+methods[o.local_method]:'')+' · '+datefmt(o.created_at)),item('p','ID: '+o.id,'muted'));ledger.append(d);}if(!orders.length)ledger.append(item('p','Nenhuma transação registrada.','muted'));
+}
+async function loadCatalog(){
+ if(!ready||!isAdmin||!await adminCheck()){showDenied('Acesso administrativo não autorizado.');return;}
+ const {data,error}=await client.from('kevin_pay_services').select('id,name,price_cents,duration_minutes,active').order('name');if(error)throw Error('Não foi possível consultar o catálogo.');
+ const list=$('admin-catalog');list.replaceChildren();
+ for(const s of data||[]){
+ const form=item('form',undefined,'pay-item');const name=item('input');name.value=s.name;name.required=true;name.maxLength=100;
+ const price=item('input');price.type='number';price.min='0.01';price.max='100000';price.step='0.01';price.required=true;price.value=(s.price_cents/100).toFixed(2);
+ const dur=item('input');dur.type='number';dur.min='10';dur.max='180';dur.step='1';dur.required=true;dur.value=s.duration_minutes;
+ const active=item('input');active.type='checkbox';active.checked=s.active;
+ function field(label,el){const l=item('label',label);l.append(el);return l;}
+ const save=item('button','Salvar serviço','gold');save.type='submit';const result=item('p','','muted');result.setAttribute('role','status');
+ form.append(item('h3',s.name),field('Nome',name),field('Preço de teste (R$)',price),field('Duração (minutos)',dur),field('Serviço disponível',active),save,result);
+ form.onsubmit=async e=>{e.preventDefault();save.disabled=true;try{
+ if(!await adminCheck())throw Error('Acesso administrativo não autorizado.');
+ const n=name.value.trim(),c=Math.round(Number(price.value)*100),m=Number(dur.value);
+ if(!n||!Number.isInteger(c)||c<1||c>10000000||!Number.isInteger(m)||m<10||m>180)throw Error('Confira os campos.');
+ const {data,error}=await client.from('kevin_pay_services').update({name:n,price_cents:c,duration_minutes:m,active:active.checked}).eq('id',s.id).select('id').maybeSingle();
+ if(error||!data)throw Error('Não foi possível salvar. Verifique a autorização.');
+ form.querySelector('h3').textContent=n;result.textContent='Serviço atualizado no banco.';
+ }catch(err){result.textContent=err.message||'Erro ao salvar.';}finally{save.disabled=false;}};
+ list.append(form);
+ }
+}
+
 function showPayment(x){current=x.order;if(!current)return;$('payment-details').hidden=false;$('payment-text').textContent=money(current.amount_cents)+' · '+labels[current.payment_status]+(x.warning?' — '+x.warning:'');$('payment-qr').hidden=true;$('pix-field').hidden=true;$('card-link').hidden=true;
  if(x.qr&&/^[A-Za-z0-9+/=\r\n]+$/.test(x.qr.encodedImage)){const img=$('payment-qr');img.src='data:image/png;base64,'+x.qr.encodedImage;img.hidden=false;$('pix-code').value=x.qr.payload;$('pix-field').hidden=false;if(x.qr.expirationDate)$('payment-text').textContent+=' · Validade: '+x.qr.expirationDate;}
  if(x.invoiceUrl){try{const u=new URL(x.invoiceUrl);if(u.protocol==='https:'&&(u.hostname==='asaas.com'||u.hostname.endsWith('.asaas.com'))){$('card-link').href=u.href;$('card-link').hidden=false;}}catch{}}
@@ -47,7 +80,7 @@ function showPayment(x){current=x.order;if(!current)return;$('payment-details').
 let slotVersion=0;
 async function updateSlots(){const seq=++slotVersion,s=services.find(x=>x.id===$('pay-service').value),d=$('pay-date').value;$('pay-price').textContent=s?money(s.price_cents):'—';$('pay-time').replaceChildren();$('pay-create').disabled=true;if(!s||!d)return;try{const x=await api({action:'availability',service_id:s.id,date:d});if(seq!==slotVersion)return;for(const t of x.slots||[]){const opt=item('option',t);opt.value=t;$('pay-time').append(opt);}if(!x.slots?.length){const opt=item('option','Sem horários');opt.value='';$('pay-time').append(opt);}else $('pay-create').disabled=false;}catch(e){if(seq===slotVersion)message(e.message);}}
 async function setupCustomer(){
- const {data,error}=await client.from('kevin_pay_services').select('id,name,price_cents,duration_minutes').order('name');if(error)throw Error('Catálogo indisponível.');services=data||[];
+ const {data,error}=await client.from('kevin_pay_services').select('id,name,price_cents,duration_minutes').eq('active',true).order('name');if(error)throw Error('Catálogo indisponível.');services=data||[];
  for(const s of services){const opt=item('option',s.name+' · '+money(s.price_cents));opt.value=s.id;$('pay-service').append(opt);}
  const selected=new URLSearchParams(location.search).get('servico');if(services.some(s=>s.id===selected))$('pay-service').value=selected;
  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());$('pay-date').min=day;$('pay-date').value=day;
@@ -68,7 +101,7 @@ try{
  else if(isAdmin&&!await adminCheck()){showDenied('Acesso administrativo não autorizado.');}
  else{userId=data.user.id;ready=true;$('pay-content').hidden=false;message('Conta verificada. Ambiente de teste online.');
  $('reload-orders').onclick=async()=>{try{await loadOrders();message('Lista atualizada.');}catch(e){message(e.message);}};
- if(isAdmin){$('export-orders').onclick=()=>{const cell=v=>'"'+String(v??'').replace(/^[=+@\-\t\r]/,"'$&").replace(/"/g,'""')+'"';const rows=[['ID','Cliente','Serviço','Valor BRL','Agendamento','Forma','Status','Recebido em'],...orders.map(o=>[o.id,o.client_email,o.service_name,(o.amount_cents/100).toFixed(2),o.starts_at,o.method,o.payment_status,o.received_at])];const blob=new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\n')],{type:'text/csv;charset=utf-8'});const href=URL.createObjectURL(blob);const a=item('a');a.href=href;a.download='kevin-pay-extrato-teste.csv';a.click();setTimeout(()=>URL.revokeObjectURL(href),1000);};}
+ if(isAdmin){if($('admin-search')){for(const id of ['admin-search','admin-date','admin-status'])$(id).addEventListener(id==='admin-search'?'input':'change',renderOrders);$('reload-catalog').onclick=()=>loadCatalog().catch(e=>message(e.message));await loadCatalog().catch(e=>message(e.message));}$('export-orders').onclick=()=>{const cell=v=>'"'+String(v??'').replace(/^[=+@\-\t\r]/,"'$&").replace(/"/g,'""')+'"';const rows=[['ID','Cliente','Serviço','Valor BRL','Agendamento','Forma','Status','Recebido em'],...orders.map(o=>[o.id,o.client_email,o.service_name,(o.amount_cents/100).toFixed(2),o.starts_at,o.method,o.payment_status,o.received_at])];const blob=new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\n')],{type:'text/csv;charset=utf-8'});const href=URL.createObjectURL(blob);const a=item('a');a.href=href;a.download='kevin-pay-extrato-teste.csv';a.click();setTimeout(()=>URL.revokeObjectURL(href),1000);};}
  else await setupCustomer();
  await loadOrders();
  client.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT')showDenied('Sessão encerrada.');});
