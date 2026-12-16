@@ -3,7 +3,8 @@ const moderator=document.body.dataset.portal==='moderador';
 const redirectTo='https://brunosoci0.github.io/kevin-barbearia/'+(moderator?'moderador.html':'conta.html');
 try {
  const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
- const client=createClient('https://zhizdrfutgmlofaamgoy.supabase.co','sb_publishable_xa4CALYj8eoJOA4L7Q-JtA_uTAHFBQl',{auth:{flowType:'pkce',detectSessionInUrl:true,persistSession:true,autoRefreshToken:true}});
+ const url='https://zhizdrfutgmlofaamgoy.supabase.co', key='sb_publishable_xa4CALYj8eoJOA4L7Q-JtA_uTAHFBQl';
+ const client=createClient(url,key,{auth:{flowType:'pkce',detectSessionInUrl:true,persistSession:true,autoRefreshToken:true}});
  const refresh=async()=>{
   area.hidden=true; logout.hidden=true; login.hidden=false;
   const {data,error}=await client.auth.getUser();
@@ -16,7 +17,7 @@ try {
   greeting.textContent=moderator?'Moderador autorizado':'Conta Google conectada';
   status.textContent='Identidade verificada.';area.hidden=false;
  };
- login.onclick=async()=>{login.disabled=true;status.textContent='Conectando ao Google…';try{const {error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo,scopes:'openid email profile'}});if(error)throw error;}catch(e){status.textContent='Não foi possível iniciar o login. Verifique se o Google está habilitado no Supabase.';login.disabled=false;}};
+ login.onclick=async()=>{login.disabled=true;status.textContent='Conectando ao Google…';try{const settings=await fetch(url+'/auth/v1/settings',{headers:{apikey:key},cache:'no-store'});if(!settings.ok)throw Error('settings');const config=await settings.json();if(config.external?.google!==true){status.textContent='Login Google ainda não ativado pelo responsável. Nenhuma conta ou senha foi solicitada.';login.disabled=false;return;}const {error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo,scopes:'openid email profile'}});if(error)throw error;}catch(e){status.textContent='Não foi possível iniciar o login. Verifique se o Google está habilitado no Supabase.';login.disabled=false;}};
  logout.onclick=async()=>{area.hidden=true;const {error}=await client.auth.signOut();if(error){status.textContent='Não foi possível encerrar a sessão.';return;}await refresh();};
  client.auth.onAuthStateChange((event)=>{if(event==='SIGNED_IN'||event==='SIGNED_OUT')setTimeout(refresh,0);});
  await refresh();
