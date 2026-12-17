@@ -108,4 +108,4 @@ try{
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready)loadOrders().catch(e=>message(e.message));});
  setInterval(()=>{if(ready&&!document.hidden)loadOrders().catch(()=>{});},20000);
  }
-}catch(e){message(e.message||'Não foi possível carregar o Kevin Pay.');}
+}catch(e){message(e.message||'Não foi possível carregar o Kevyn Pay.');}
